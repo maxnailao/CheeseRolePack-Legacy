@@ -39,6 +39,12 @@ public final class FoodSoundServer {
     /** 每个玩家上次的选中槽位，用于检测"切换物品"。 */
     private static final Map<UUID, Integer> LAST_SELECTED = new HashMap<>();
 
+    /** "切到汉堡"音效（burger_get）的冷却：每 10 秒最多响一次，避免切来切去太吵。 */
+    private static final int PICKUP_SOUND_COOLDOWN_TICKS = 10 * 20;
+
+    /** 每个玩家上次播放"切到汉堡"音效的游戏时间（tick），用于冷却判断。 */
+    private static final Map<UUID, Long> LAST_PICKUP_SOUND_TICK = new HashMap<>();
+
     /** 被炸鸡强制潜行的剩余 tick。 */
     private static final Map<UUID, Integer> FORCED_SNEAK = new HashMap<>();
 
@@ -73,6 +79,13 @@ public final class FoodSoundServer {
         if (stack.getItem() instanceof ShopFoodItem food) {
             var sound = food.getPickupSound();
             if (sound != null) {
+                // 冷却：每 10 秒最多响一次（切换太频繁时会一直响，太吵）
+                long now = player.level().getGameTime();
+                Long last = LAST_PICKUP_SOUND_TICK.get(player.getUUID());
+                if (last != null && now - last < PICKUP_SOUND_COOLDOWN_TICKS) {
+                    return;
+                }
+                LAST_PICKUP_SOUND_TICK.put(player.getUUID(), now);
                 player.level().playSound(null, player, sound,
                         SoundSource.PLAYERS, 1.0F, 1.0F);
             }
