@@ -17,7 +17,7 @@
   "message.cheeserolepack.green.trigger.time_stop": "Time Rewind",
   "hud.cheeserolepack.green.key_unknown": "skill key",
   "item.cheeserolepack.rpg7": "RPG-7 Rocket Launcher",
-  "item.cheeserolepack.rpg7.tooltip": "Right-click to fire, left-click to load\nStarts empty, shows the rocket when loaded\nRocket drops over distance and explodes on impact",
+  "item.cheeserolepack.rpg7.tooltip": "Right-click to fire, left-click to load\nStarts empty, shows the rocket when loaded\nRocket flies straight with no drop (500-block max range) and explodes on impact",
   "item.cheeserolepack.rpg7.ammo": "Ammo: %s/%s",
   "item.cheeserolepack.rpg7_ammo": "RPG-7 Rocket",
   "message.cheeserolepack.rpg7.empty": "No rocket loaded",

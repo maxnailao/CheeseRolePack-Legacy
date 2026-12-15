@@ -24,7 +24,7 @@ import java.util.List;
 
 /**
  * RPG-7 火箭筒（移植自 Ricord / noellesroles）。
- * - 右键发射火箭弹（抛射物，带下坠与烟雾拖尾，命中方块/实体引爆）
+ * - 右键发射火箭弹（直线无下坠飞行，射程超过 500 格自然消失，带真实尾焰烟柱，命中方块/实体引爆）
  * - 左键装填（最高 1 发，自动消耗背包中的火箭弹）
  * - 初始无弹药，装填后模型显示炮弹部分（通过 custom_model_data 切换模型）
  * - 持枪动作用左轮手枪的抬手动作（{@link HeldLikeRevolver}）
@@ -32,10 +32,12 @@ import java.util.List;
 public class Rpg7Item extends Item implements HeldLikeRevolver {
     public static final int MAX_AMMO = 1;
 
-    /** 火箭弹飞行速度（可动态调整，默认接近弩箭速度） */
+    /** 火箭弹飞行速度（格/tick，默认 4.0 = 80 格/秒） */
     public static float ROCKET_SPEED = 4.0f;
-    /** 火箭弹下坠（每 tick 向下的速度增量，默认同弩箭 0.05；越大下坠越快，0 则直线飞行） */
-    public static double ROCKET_GRAVITY = 0.03;
+    /** 火箭弹下坠（0 = 完全无下坠，匀速直线飞行） */
+    public static double ROCKET_GRAVITY = 0.0;
+    /** 火箭弹最大飞行距离（格）：超过该距离未命中时自然消失（不引爆） */
+    public static double MAX_RANGE = 500.0;
     /** 爆炸半径（可动态调整，默认同 C4） */
     public static float BLAST_RADIUS = 7.0f;
     /** 射击冷却（tick）：普通模式炮管冷却 */

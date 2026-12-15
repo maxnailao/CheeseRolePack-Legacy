@@ -34,8 +34,8 @@ public final class ModEntities {
             CheeseRolePack.id("rpg7_rocket"),
             FabricEntityTypeBuilder.<Rpg7RocketEntity>create(MobCategory.MISC, Rpg7RocketEntity::new)
                     .dimensions(EntityDimensions.fixed(0.25F, 0.25F))
-                    .trackRangeBlocks(128)
-                    .trackedUpdateRate(2)
+                    .trackRangeBlocks(256)
+                    .trackedUpdateRate(1)
                     .build());
 
     /**
