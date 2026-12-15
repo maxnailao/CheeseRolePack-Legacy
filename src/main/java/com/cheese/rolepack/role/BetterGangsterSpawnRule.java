@@ -4,6 +4,8 @@ import com.cheese.rolepack.CheeseRolePack;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.TMMRoles;
 import io.wifi.starrailexpress.cca.SRERoleWorldComponent;
+import net.fabricmc.fabric.api.event.Event;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
@@ -13,33 +15,30 @@ import org.agmas.noellesroles.role.ModRoles;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 「更好的悍匪」的生成规则：<b>与悍匪互斥 + 与钳工绑定</b>。
  *
  * <h2>一、钳工是谁</h2>
  * <p>钳工 = {@code org.agmas.noellesroles.role.ModRoles.FITTER}，id = {@code noellesroles:fitter}
- * （{@code Noellesroles.id("fitter")}），平民阵营，初始物品是拆弹钳 {@code ModItems.PLIERS}。
- * SRE 的 lang 里写着悍匪「与钳工绑定生成」，对应的实现就是
- * {@code InitModRolesMax: Harpymodloader.addOccupationRole(ModRoles.GANGSTERS, ModRoles.FITTER)}。</p>
+ * （{@code Noellesroles.id("fitter")}），平民阵营，初始物品是拆弹钳 {@code ModItems.PLIERS}。</p>
  *
  * <h2>二、两条规则怎么实现</h2>
  * <ol>
- *   <li><b>绑定（原生）</b>：照抄 SRE 对悍匪的做法，注册
- *       {@code Harpymodloader.addOccupationRole(更好的悍匪, 钳工)}。
- *       生成计划构建时 {@code RoleAssignmentManager#expandWithCompanionRoles} 会强制把钳工塞进计划，
- *       优先挤掉一个<b>与钳工同类型（平民）</b>的角色，并且<b>永远不会挤掉"有绑定角色的那个职业"本人</b>
- *       （见该方法里对 companionOwner 的跳过逻辑）。</li>
- *   <li><b>互斥（后处理）</b>：SRE 原生有 {@code SRERole#addTwoWayOpposingRole}，由
- *       {@code RoleAssignmentManager#removeOpposingJobs} 消费，但它<b>先移除谁是不确定的</b>，
- *       而我们要的是「必须保留更好的悍匪」。因此在职业分配<b>落盘前</b>的
- *       {@link OnGamePlayerRolesConfirm#beforeAssignRole} 里确定性地把<b>悍匪</b>改成平民。</li>
- *   <li><b>绑定的兜底</b>：同一个钩子里再检查一次「有更好的悍匪但没有钳工」，
- *       按「普通平民 → 其它非杀手阵营平民 → 放弃」的顺序把一个平民改派成钳工。
- *       这条兜底保证即使原生绑定被某局的自定义配置 / 非标准模式绕过，反制角色也一定在场。</li>
+ *   <li><b>绑定（后置补派）</b>：<b>刻意不注册</b>原生 {@code Harpymodloader.addOccupationRole(更好的悍匪, 钳工)}。
+ *       原因是部分服务器为避免钳工单独进轮选/随机转职池而禁用 {@code noellesroles:fitter}，
+ *       此时 {@code habitrain_lottery} 的自选职业卡会在 {@code SelfSelectRoleHook#resolveCompanion}
+ *       检查伴生职业的禁用状态并退回主职业卡。改由 {@link OnGamePlayerRolesConfirm} 的后置阶段
+ *       （{@link #POST_CONFIRM_PHASE}，排在 {@link Event#DEFAULT_PHASE} 之后）统一兜底补派 1 名钳工：
+ *       无论是自然随机刷新还是职业卡自选出「更好的悍匪」，都能在避开受保护玩家的前提下稳定补出钳工。</li>
+ *   <li><b>互斥（单向 opposing + 后处理）</b>：给本职业单向登记对立职业 {@code ModRoles.GANGSTERS}
+ *       （兼顾介绍页展示、SRE {@code removeOpposingJobs} 与自选卡对立冲突检测），
+ *       并在 {@link #POST_CONFIRM_PHASE} 里确定性地把未受保护的原版悍匪改成平民。</li>
  * </ol>
  *
  * <p><b>插在哪个事件</b>：{@code OnGamePlayerRolesConfirm}（harpymodloader）在
@@ -64,34 +63,37 @@ public final class BetterGangsterSpawnRule {
     /** 悍匪的 id（{@code noellesroles:gangsters}），仅用于日志/排查。 */
     public static final ResourceLocation GANGSTERS_ID = ModRoles.GANGSTERS_ID;
 
-    /** 原生绑定只注册一次（{@link Harpymodloader#addOccupationRole} 是累加式注册，重复调用会加出多个钳工）。 */
-    private static boolean nativeBindingDone;
+    /**
+     * 后置确认阶段：排在 {@link Event#DEFAULT_PHASE} 之后，确保 {@code habitrain_lottery} 的
+     * {@code SelfSelectRoleHook} 等默认阶段监听器先落位，本规则再对最终「更好的悍匪」做互斥与补钳工。
+     */
+    public static final ResourceLocation POST_CONFIRM_PHASE = CheeseRolePack.id("post_confirm_better_gangster");
 
     /** 介绍页的「关联内容」只登记一次。 */
     private static boolean relatedRolesDone;
+
+    /** 可选反射桥接 habitrain_core 的 RoleAssignmentProtectionApi（无编译期硬依赖）。 */
+    private static volatile boolean protectionApiResolved;
+    private static @Nullable Method protectionIsProtected;
+    private static @Nullable Method protectionMarkProtected;
 
     private BetterGangsterSpawnRule() {
     }
 
     /** 注册生成规则（在 {@link BetterGangsterRole#register()} 里调用一次，此时职业实例已存在）。 */
     public static void register() {
-        ensureNativeBinding();
         ensureRelatedRoles();
-        // 方案 B：分配落盘前的确定性后处理（互斥 + 绑定的最终保证）
+        // 分配落盘前的确定性后处理（排在 DEFAULT_PHASE 之后，兼容自选卡后置补钳工）
         try {
-            OnGamePlayerRolesConfirm.EVENT.register(BetterGangsterSpawnRule::beforeAssignRole);
-            CheeseRolePack.LOGGER.info("[生成规则] 已挂接 OnGamePlayerRolesConfirm（互斥 + 补钳工兜底）");
+            OnGamePlayerRolesConfirm.EVENT.addPhaseOrdering(Event.DEFAULT_PHASE, POST_CONFIRM_PHASE);
+            OnGamePlayerRolesConfirm.EVENT.register(POST_CONFIRM_PHASE, BetterGangsterSpawnRule::beforeAssignRole);
+            CheeseRolePack.LOGGER.info("[生成规则] 已挂接 OnGamePlayerRolesConfirm（{}：互斥 + 后置补钳工）",
+                    POST_CONFIRM_PHASE);
         } catch (Throwable t) {
             CheeseRolePack.LOGGER.warn("[生成规则] 挂接 OnGamePlayerRolesConfirm 失败", t);
         }
     }
 
-    /**
-     * 方案 A：注册原生「绑定生成」（与 SRE 给悍匪绑钳工完全一致）。
-     *
-     * <p>{@code ModRoles.FITTER} 是在 noellesroles 的初始化里才赋值的，理论上我们作为
-     * SRE 的依赖方一定晚于它；万一取不到就只 warn，靠开局兜底补钳工，并且每次开局再尝试注册一次。</p>
-     */
     /**
      * 在职业介绍页（U 键 GUI）的「关联内容」里登记<b>悍匪</b>与<b>钳工</b>，让玩家能直接跳转查看。
      *
@@ -117,7 +119,7 @@ public final class BetterGangsterSpawnRule {
             // 同时让 SRE 原生 removeOpposingJobs 在生成阶段确定性地移除悍匪
             // （它移除的是 opposingRoles 里被引用的那一方；悍匪身上没有引用我们，所以绝不会反向移除我们）。
             self.addOpposingRole(gangsters);
-            // 双向关联：钳工（钳工的介绍页也能跳转回来；我们这边它已经在「绑定职业」区块里）
+            // 双向关联：钳工（钳工与更好的悍匪的介绍页可互相跳转，不写入 occupationRoles）
             self.addBothRelatedRole(fitter);
             relatedRolesDone = true;
             CheeseRolePack.LOGGER.info("[生成规则] 介绍页已登记：对立职业=悍匪（{}）、关联职业=钳工（{}）",
@@ -127,36 +129,9 @@ public final class BetterGangsterSpawnRule {
         }
     }
 
-    private static void ensureNativeBinding() {
-        if (nativeBindingDone || !BIND_WITH_FITTER) {
-            return;
-        }
-        SRERole self = BetterGangsterRole.role();
-        SRERole fitter = ModRoles.FITTER;
-        if (self == null) {
-            CheeseRolePack.LOGGER.warn("[生成规则] 职业实例还没创建，跳过绑钳工");
-            return;
-        }
-        if (fitter == null) {
-            CheeseRolePack.LOGGER.warn("[生成规则] 钳工职业（{}）还没注册，本次跳过原生绑定（开局兜底仍会补钳工）",
-                    FITTER_ID);
-            return;
-        }
-        try {
-            Harpymodloader.addOccupationRole(self, fitter);
-            nativeBindingDone = true;
-            CheeseRolePack.LOGGER.info("[生成规则] 已绑定：更好的悍匪（{}）→ 钳工（{}）",
-                    self.identifier(), FITTER_ID);
-        } catch (Throwable t) {
-            CheeseRolePack.LOGGER.warn("[生成规则] 注册原生绑定（钳工）失败，将只依赖开局兜底", t);
-        }
-    }
-
     /** 事件入口：任何异常都只 warn，绝不让开局崩。 */
     private static void beforeAssignRole(ServerLevel level, Map<Player, SRERole> plan) {
         try {
-            // 上一局如果没绑定成功（例如钳工职业当时还没注册），这里补一次，下一局就走上原生通道
-            ensureNativeBinding();
             ensureRelatedRoles();
             enforce(level, plan);
         } catch (Throwable t) {
@@ -167,7 +142,7 @@ public final class BetterGangsterSpawnRule {
     /**
      * 真正干活的地方（拆出来便于测试 / 复用）。
      *
-     * <p>顺序很关键：<b>先做互斥</b>（把悍匪改成平民，于是多出一个平民），
+     * <p>顺序很关键：<b>先做互斥</b>（把未受保护的悍匪改成平民，于是多出一个平民），
      * <b>再做绑定</b>（正好可以把这个新平民改成钳工）。这样「只有一个杀手位 + 一个平民位」的极端局面
      * 也能一步到位：更好的悍匪 + 平民 → 更好的悍匪 + 钳工。</p>
      */
@@ -177,12 +152,18 @@ public final class BetterGangsterSpawnRule {
             return;
         }
 
-        // 1) 互斥：两者同时出现 → 保留更好的悍匪，把悍匪改成平民
+        // 1) 互斥：两者同时出现 → 保留更好的悍匪，把未受保护的悍匪改成平民
         if (EXCLUSIVE_WITH_GANGSTERS) {
             List<Player> gangsters = playersWithRole(plan, ModRoles.GANGSTERS);
             if (!gangsters.isEmpty() && !playersWithRole(plan, self).isEmpty()) {
                 SRERole civilian = TMMRoles.CIVILIAN;
                 for (Player player : gangsters) {
+                    if (isProtectedTarget(player)) {
+                        CheeseRolePack.LOGGER.info(
+                                "[生成规则] {} 的悍匪身份处于保护状态（职业卡/强制），跳过互斥改派",
+                                player.getName().getString());
+                        continue;
+                    }
                     CheeseRolePack.LOGGER.warn(
                             "[生成规则] 更好的悍匪与悍匪同局出现，把 {} 由悍匪改派为平民（保留更好的悍匪）",
                             player.getName().getString());
@@ -191,37 +172,49 @@ public final class BetterGangsterSpawnRule {
             }
         }
 
-        // 2) 钳工去重：原生绑定是「每个有绑定关系的职业各加一个钳工」，
-        //    如果这一局同时抽到了更好的悍匪和悍匪，就会冒出两个钳工 → 只留一个
+        // 2) 钳工去重：若场上存在多个钳工，优先保留受保护的钳工，把多余未受保护的改回平民
         if (BIND_WITH_FITTER) {
             List<Player> fitters = playersWithRole(plan, ModRoles.FITTER);
-            for (int i = 1; i < fitters.size(); i++) {
-                Player extra = fitters.get(i);
-                CheeseRolePack.LOGGER.warn("[生成规则] 计划里出现了 {} 个钳工，把 {} 改回平民（钳工保持唯一）",
-                        fitters.size(), extra.getName().getString());
-                plan.put(extra, TMMRoles.CIVILIAN);
+            if (fitters.size() > 1) {
+                fitters.sort((a, b) -> Boolean.compare(isProtectedTarget(b), isProtectedTarget(a)));
+                for (int i = 1; i < fitters.size(); i++) {
+                    Player extra = fitters.get(i);
+                    if (isProtectedTarget(extra)) {
+                        continue;
+                    }
+                    CheeseRolePack.LOGGER.warn("[生成规则] 计划里出现了 {} 个钳工，把 {} 改回平民（钳工保持唯一）",
+                            fitters.size(), extra.getName().getString());
+                    plan.put(extra, TMMRoles.CIVILIAN);
+                }
             }
         }
 
-        // 3) 绑定：有更好的悍匪就必须有钳工
+        // 3) 绑定：有更好的悍匪就补派 1 名钳工（跳过已被职业卡/强制保护的玩家）
         if (BIND_WITH_FITTER) {
             List<Player> betterGangsters = playersWithRole(plan, self);
             if (betterGangsters.isEmpty()) {
                 return;   // 本局没有更好的悍匪，不用管钳工
             }
             if (!playersWithRole(plan, ModRoles.FITTER).isEmpty()) {
-                return;   // 钳工已经在场（原生绑定生效），什么都不用做
+                return;   // 钳工已经在场，什么都不用做
+            }
+            if (ModRoles.FITTER == null) {
+                CheeseRolePack.LOGGER.warn("[生成规则] 钳工职业（{}）未就绪，跳过补钳工", FITTER_ID);
+                return;
             }
             Player chosen = pickCivilianToConvert(plan);
             if (chosen == null) {
-                // 极端情况：一个平民都没有。绝不改杀手阵营、也绝不取消更好的悍匪
+                // 极端情况：没有未被保护的可改派平民。绝不改杀手阵营、也绝不顶掉他人职业卡或取消更好的悍匪
                 CheeseRolePack.LOGGER.warn(
-                        "[生成规则] 本局有更好的悍匪但没有任何可改派的平民，放弃补钳工（更好的悍匪保留，本局没有反制角色）");
+                        "[生成规则] 本局有更好的悍匪但没有任何可改派的未受保护平民，放弃补钳工（更好的悍匪保留）");
                 return;
             }
-            CheeseRolePack.LOGGER.warn("[生成规则] 更好的悍匪在场但缺少钳工，把 {}（{}）改派为钳工",
-                    chosen.getName().getString(), String.valueOf(plan.get(chosen).identifier()));
+            SRERole previous = plan.get(chosen);
+            CheeseRolePack.LOGGER.info("[生成规则] 更好的悍匪在场但缺少钳工，把 {}（{}）改派为钳工",
+                    chosen.getName().getString(),
+                    previous == null ? "null" : String.valueOf(previous.identifier()));
             plan.put(chosen, ModRoles.FITTER);
+            markProtectedTarget(chosen);
         }
     }
 
@@ -231,9 +224,9 @@ public final class BetterGangsterSpawnRule {
      *   <li><b>普通平民</b>（{@link TMMRoles#CIVILIAN} / {@link TMMRoles#DISCOVERY_CIVILIAN}）—— 首选，
      *       不影响任何机制；</li>
      *   <li><b>其它平民阵营角色</b>（非杀手阵营、非中立、非义警）—— 次选，会打乱一点本局配置；</li>
-     *   <li>都没有 → 返回 {@code null}（<b>绝不</b>挑杀手阵营 / 中立角色）。</li>
+     *   <li>都没有 → 返回 {@code null}（<b>绝不</b>挑杀手阵营 / 中立角色 / 受保护的职业卡玩家）。</li>
      * </ol>
-     * 已死亡 / 旁观的玩家一律跳过。
+     * 已死亡 / 旁观 / 受保护（自选卡 / 阵营卡 / 强制身份）的玩家一律跳过。
      */
     public static @Nullable Player pickCivilianToConvert(@NotNull Map<Player, SRERole> plan) {
         // 第一优先：普通平民
@@ -242,7 +235,7 @@ public final class BetterGangsterSpawnRule {
                 continue;
             }
             SRERole role = entry.getValue();
-            if (role == TMMRoles.CIVILIAN || role == TMMRoles.DISCOVERY_CIVILIAN) {
+            if (sameRole(role, TMMRoles.CIVILIAN) || sameRole(role, TMMRoles.DISCOVERY_CIVILIAN)) {
                 return entry.getKey();
             }
         }
@@ -252,20 +245,94 @@ public final class BetterGangsterSpawnRule {
                 continue;
             }
             SRERole role = entry.getValue();
-            if (role == null || role == ModRoles.FITTER || role == ModRoles.GANGSTERS) {
+            if (role == null || sameRole(role, ModRoles.FITTER) || sameRole(role, ModRoles.GANGSTERS)) {
                 continue;
             }
             if (isPlainInnocent(role)) {
-                CheeseRolePack.LOGGER.warn("[生成规则] 没有普通平民可改，退而改派平民阵营角色 {}", role.identifier());
+                CheeseRolePack.LOGGER.info("[生成规则] 没有普通平民可改，退而改派平民阵营角色 {}", role.identifier());
                 return entry.getKey();
             }
         }
         return null;
     }
 
-    /** 该玩家能否作为改派目标（活着、非旁观）。 */
+    /** 该玩家能否作为改派目标（活着、非旁观且未被职业卡/强制身份保护）。 */
     private static boolean isEligibleTarget(@Nullable Player player) {
-        return player != null && !player.isSpectator() && player.isAlive();
+        return player != null && !player.isSpectator() && player.isAlive() && !isProtectedTarget(player);
+    }
+
+    /**
+     * 玩家当前槽位是否受保护（可选 {@code habitrain_core} 职业分配保护表，含自选卡/伴生/阵营卡/预分配，
+     * 或上游 {@code /forceRole} 强制身份表）。
+     */
+    private static boolean isProtectedTarget(@Nullable Player player) {
+        if (player == null) {
+            return false;
+        }
+        UUID uuid = player.getUUID();
+        if (isProtectedInCore(uuid)) {
+            return true;
+        }
+        try {
+            return Harpymodloader.FORCED_MODDED_ROLE_FLIP != null
+                    && Harpymodloader.FORCED_MODDED_ROLE_FLIP.containsKey(uuid);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void ensureProtectionApiResolved() {
+        if (protectionApiResolved) {
+            return;
+        }
+        synchronized (BetterGangsterSpawnRule.class) {
+            if (protectionApiResolved) {
+                return;
+            }
+            try {
+                if (FabricLoader.getInstance().isModLoaded("habitrain_core")) {
+                    Class<?> api = Class.forName("com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi");
+                    protectionIsProtected = api.getMethod("isProtected", UUID.class);
+                    protectionMarkProtected = api.getMethod("markProtected", UUID.class);
+                }
+            } catch (Throwable ignored) {
+                protectionIsProtected = null;
+                protectionMarkProtected = null;
+            } finally {
+                protectionApiResolved = true;
+            }
+        }
+    }
+
+    private static boolean isProtectedInCore(@Nullable UUID uuid) {
+        if (uuid == null) {
+            return false;
+        }
+        ensureProtectionApiResolved();
+        Method method = protectionIsProtected;
+        if (method == null) {
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(method.invoke(null, uuid));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void markProtectedTarget(@Nullable Player player) {
+        if (player == null) {
+            return;
+        }
+        ensureProtectionApiResolved();
+        Method method = protectionMarkProtected;
+        if (method == null) {
+            return;
+        }
+        try {
+            method.invoke(null, player.getUUID());
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 是不是「非杀手阵营、非中立、非义警」的普通平民阵营角色。 */
@@ -284,6 +351,17 @@ public final class BetterGangsterSpawnRule {
         }
     }
 
+    /** 按实例或规范 ID 判断两个职业是否相同。 */
+    private static boolean sameRole(@Nullable SRERole a, @Nullable SRERole b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a == b) {
+            return true;
+        }
+        return a.identifier() != null && a.identifier().equals(b.identifier());
+    }
+
     /** 计划里所有拥有指定职业的玩家（快照，可安全遍历 / 修改计划）。 */
     private static List<Player> playersWithRole(@NotNull Map<Player, SRERole> plan, @Nullable SRERole role) {
         List<Player> result = new ArrayList<>();
@@ -291,7 +369,7 @@ public final class BetterGangsterSpawnRule {
             return result;
         }
         for (Map.Entry<Player, SRERole> entry : plan.entrySet()) {
-            if (entry.getValue() == role) {
+            if (sameRole(entry.getValue(), role)) {
                 result.add(entry.getKey());
             }
         }
