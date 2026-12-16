@@ -7,8 +7,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 「肥宅」的职业数据。
@@ -74,8 +77,25 @@ public class OtakuRoleData extends SimpleRoleData {
     /** 上一 tick 的竖直速度（用于判断"刚落地"以触发弹跳）。 */
     private double rollLastVy;
 
+    /** 本次滞空期间记录到的最大下落速度（避免服务端包抖动丢掉落地瞬间速度）。 */
+    private double rollPeakFallSpeed;
+
+    /** 连续贴地未弹跳的 tick 数（稳定着陆后自动重置弹跳上限，方便二次跳台再弹）。 */
+    private int rollGroundedTicks;
+
     /** 下一次弹跳允许的最大起跳速度（每次弹跳后乘衰减，保证越弹越低）。 */
     private double rollBounceCap = Double.MAX_VALUE;
+
+    /** 撞墙反弹的防连跳冷却 tick（防止贴墙连续两 tick 重复反射）。 */
+    private int wallBounceCooldown;
+
+    /** 上一 tick 滚动时的位置（用于连续扫掠碰撞与位移受阻兜底）。 */
+    private double rollPrevX;
+    private double rollPrevZ;
+    private boolean rollHasPrevPos;
+
+    /** 单目标撞击冷却表（目标 UUID -> 剩余冷却 tick），防止贴身多 tick 叠加击飞。 */
+    private final Map<UUID, Integer> rollHitCooldowns = new HashMap<>();
 
     /** 技能期间被上了「原版冷却」的物品，结束时统一解除。 */
     private final Set<Item> lockedItems = new HashSet<>();
@@ -217,6 +237,88 @@ public class OtakuRoleData extends SimpleRoleData {
 
     public void setRollBounceCap(double rollBounceCap) {
         this.rollBounceCap = rollBounceCap;
+    }
+
+    public double getRollPeakFallSpeed() {
+        return rollPeakFallSpeed;
+    }
+
+    public void setRollPeakFallSpeed(double speed) {
+        this.rollPeakFallSpeed = Math.max(0.0D, speed);
+    }
+
+    public int getRollGroundedTicks() {
+        return rollGroundedTicks;
+    }
+
+    public void setRollGroundedTicks(int ticks) {
+        this.rollGroundedTicks = Math.max(0, ticks);
+    }
+
+    public int getWallBounceCooldown() {
+        return wallBounceCooldown;
+    }
+
+    public void setWallBounceCooldown(int ticks) {
+        this.wallBounceCooldown = Math.max(0, ticks);
+    }
+
+    public void tickWallBounceCooldown() {
+        if (wallBounceCooldown > 0) {
+            wallBounceCooldown--;
+        }
+    }
+
+    public boolean hasRollPrevPos() {
+        return rollHasPrevPos;
+    }
+
+    public double getRollPrevX() {
+        return rollPrevX;
+    }
+
+    public double getRollPrevZ() {
+        return rollPrevZ;
+    }
+
+    public void setRollPrevPos(double x, double z) {
+        this.rollPrevX = x;
+        this.rollPrevZ = z;
+        this.rollHasPrevPos = true;
+    }
+
+    public void clearRollPhysicsState() {
+        this.rollHasPrevPos = false;
+        this.rollPeakFallSpeed = 0.0D;
+        this.rollGroundedTicks = 0;
+        this.wallBounceCooldown = 0;
+        this.bounceGrace = 0;
+        this.rollBounceCap = Double.MAX_VALUE;
+        this.rollHitCooldowns.clear();
+    }
+
+    public void tickHitCooldowns() {
+        if (rollHitCooldowns.isEmpty()) {
+            return;
+        }
+        var it = rollHitCooldowns.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            int next = entry.getValue() - 1;
+            if (next <= 0) {
+                it.remove();
+            } else {
+                entry.setValue(next);
+            }
+        }
+    }
+
+    public boolean isHitOnCooldown(UUID targetId) {
+        return rollHitCooldowns.containsKey(targetId);
+    }
+
+    public void markHitCooldown(UUID targetId, int ticks) {
+        rollHitCooldowns.put(targetId, Math.max(1, ticks));
     }
 
     public Set<Item> getLockedItems() {

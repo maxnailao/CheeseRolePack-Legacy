@@ -15,6 +15,7 @@
   ],
   "mixins": [
     "GameUtilsReviveMixin",
+    "OtakuRegularTaskWeightMixin",
     "OtakuTaskWeightMixin"
   ]
 }

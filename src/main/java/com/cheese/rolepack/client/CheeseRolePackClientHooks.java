@@ -6,11 +6,14 @@ import com.cheese.rolepack.client.render.AntiPersonnelMineEntityRenderer;
 import com.cheese.rolepack.client.render.AntiPersonnelMineOutlineRenderer;
 import com.cheese.rolepack.client.render.ClaymoreMineEntityRenderer;
 import com.cheese.rolepack.client.render.ClaymoreMineOutlineRenderer;
+import com.cheese.rolepack.client.render.OtakuRollSphereLayer;
 import com.cheese.rolepack.client.render.Rpg7LaserRenderer;
 import com.cheese.rolepack.content.entity.Rpg7RocketRenderer;
 import com.cheese.rolepack.init.ModEntities;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 
 /** 客户端注册钩子：两个职业 HUD、RPG-7 / 两颗地雷的实体渲染器、透视外框与悍匪主动技能键。 */
 final class CheeseRolePackClientHooks {
@@ -43,6 +46,14 @@ final class CheeseRolePackClientHooks {
         WorldRenderEvents.AFTER_TRANSLUCENT.register(AntiPersonnelMineOutlineRenderer::render);
         // RPG-7 战术红色激光瞄准器（常规深度测试，不穿墙，持枪双方均可见）
         WorldRenderEvents.AFTER_TRANSLUCENT.register(Rpg7LaserRenderer::render);
+
+        // 肥宅「肉蛋葱鸡」翻滚时的圆球躯干渲染层（同时注册到 wide / slim 两种玩家皮肤模型）
+        LivingEntityFeatureRendererRegistrationCallback.EVENT.register(
+                (entityType, entityRenderer, registrationHelper, context) -> {
+                    if (entityRenderer instanceof PlayerRenderer playerRenderer) {
+                        registrationHelper.register(new OtakuRollSphereLayer(playerRenderer));
+                    }
+                });
 
         // 更好的悍匪主动技能「远程引爆」的客户端半边（准星选地雷 + C2S 包）
         BetterGangsterClientSkill.register();

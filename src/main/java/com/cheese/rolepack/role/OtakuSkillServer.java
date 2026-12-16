@@ -19,7 +19,9 @@ final class OtakuSkillServer {
     }
 
     static void register() {
+        OtakuKnockbackTracker.register();
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            OtakuKnockbackTracker.tick(server);
             for (var level : server.getAllLevels()) {
                 for (ServerPlayer player : level.players()) {
                     try {

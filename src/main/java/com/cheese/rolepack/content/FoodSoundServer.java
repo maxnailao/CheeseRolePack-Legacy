@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 
+import com.cheese.rolepack.role.OtakuKnockbackTracker;
 import com.cheese.rolepack.role.OtakuRole;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.phys.Vec3;
@@ -157,7 +158,7 @@ public final class FoodSoundServer {
         flatLook = flatLook.normalize();
 
         for (var other : player.level().players()) {
-            if (other == player || !other.isAlive()) {
+            if (other == player || !other.isAlive() || other.isSpectator()) {
                 continue;
             }
             if (other.distanceToSqr(player) > range * range) {
@@ -174,6 +175,9 @@ public final class FoodSoundServer {
             Vec3 push = offset.normalize().scale(strength);
             other.push(push.x, lift, push.z);
             other.hurtMarked = true;
+            if (other instanceof ServerPlayer victimPlayer) {
+                OtakuKnockbackTracker.recordPush(victimPlayer, player);
+            }
         }
     }
 }
