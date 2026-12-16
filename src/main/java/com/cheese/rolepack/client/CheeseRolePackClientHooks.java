@@ -6,6 +6,7 @@ import com.cheese.rolepack.client.render.AntiPersonnelMineEntityRenderer;
 import com.cheese.rolepack.client.render.AntiPersonnelMineOutlineRenderer;
 import com.cheese.rolepack.client.render.ClaymoreMineEntityRenderer;
 import com.cheese.rolepack.client.render.ClaymoreMineOutlineRenderer;
+import com.cheese.rolepack.client.render.Rpg7LaserRenderer;
 import com.cheese.rolepack.content.entity.Rpg7RocketRenderer;
 import com.cheese.rolepack.init.ModEntities;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
@@ -40,6 +41,8 @@ final class CheeseRolePackClientHooks {
         // - 反人员地雷：照 RKD，需要「杀手阵营 + 直觉开启」
         WorldRenderEvents.AFTER_TRANSLUCENT.register(ClaymoreMineOutlineRenderer::render);
         WorldRenderEvents.AFTER_TRANSLUCENT.register(AntiPersonnelMineOutlineRenderer::render);
+        // RPG-7 战术红色激光瞄准器（常规深度测试，不穿墙，持枪双方均可见）
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(Rpg7LaserRenderer::render);
 
         // 更好的悍匪主动技能「远程引爆」的客户端半边（准星选地雷 + C2S 包）
         BetterGangsterClientSkill.register();

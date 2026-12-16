@@ -23,7 +23,7 @@
   "message.cheeserolepack.rpg7.empty": "火箭弹已空",
   "death_reason.cheeserolepack.rpg_explosion": "RPG-7",
   "item.cheeserolepack.claymore_mine": "阔剑地雷",
-  "item.cheeserolepack.claymore_mine.tooltip": "长按右键 0.5 秒在脚下布设，\n放下 1 秒后可右键立即激活，3 秒未激活则自动激活；\n已布防时正面 1 格内有人经过即引爆，\n手持拆弹钳右键可拆除",
+  "item.cheeserolepack.claymore_mine.tooltip": "长按右键 0.5 秒在脚下布设，\n放下 1 秒后可右键立即激活，3 秒未激活则自动激活；\n已布防时向前发射 2 条红色激光，玩家触碰激光即引爆，\n手持拆弹钳右键可拆除",
   "block.cheeserolepack.claymore_mine": "阔剑地雷",
   "death_reason.cheeserolepack.claymore_mine_explosion": "阔剑地雷",
   "message.cheeserolepack.claymore_mine.already_one": "场上已有 2 个阔剑地雷了",
@@ -111,5 +111,7 @@
   "commands.cheeserolepack.mission.need_player": "该命令需要由玩家执行，或请指定玩家",
   "item.cheeserolepack.fries.tooltip": "吃完回复 10 点 SAN 值",
   "star.story.role.otaku": "他曾是哈比列车头等舱里最悠闲的常客，把\"能躺着绝不坐着、能吃喝绝不动弹\"奉为人生信条。\n\n灾难降临后，庞大的身躯成了他行动的负担，沉重的步伐总让他比别人慢上半拍；但只要能咬牙挺过几轮高强度的体能锻炼，他便能甩掉多余的赘肉，重新找回轻盈的步伐。\n\n在危机四伏的车厢里，他依然对美食有着执着的追求，随身经营着一间移动零食铺，兜售着可乐、雪碧、芬达、炸鸡、汉堡和薯条，甚至乐于把这些充满奇妙效果的快乐水与炸物分享给身边的同伴。\n\n当他大快朵颐、心满意足地完成进食后，便会彻底释放体内的潜能——将沉重的身躯蜷缩成一团，化作一颗势不可挡的\"肉弹葱鸡\"在车厢地板上高速翻滚，凭借惊人的惯性在墙壁间反复弹射，将挡路的威胁统统撞飞。",
-  "item.cheeserolepack.fanta.tooltip": "喝完获得 5 秒缓降效果"
+  "item.cheeserolepack.fanta.tooltip": "喝完获得 5 秒缓降效果",
+  "overlay.cheeserolepack.claymore_mine": "阔剑地雷",
+  "overlay.cheeserolepack.anti_personnel_mine": "反人员地雷"
 }

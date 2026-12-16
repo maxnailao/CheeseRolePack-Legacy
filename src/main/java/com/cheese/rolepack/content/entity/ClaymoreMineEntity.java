@@ -23,7 +23,11 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -52,11 +56,30 @@ import java.util.UUID;
  */
 public class ClaymoreMineEntity extends Entity {
 
-    /** 触发判定：以雷心为基准、沿雷朝向前方 0 ~ {@value #TRIGGER_DEPTH} 格的一个矩形。 */
-    public static final double TRIGGER_DEPTH = 1.0D;
+    /**
+     * 真实激光射线最大射程（格）：2 条激光沿正面呈 V 形射出（-25° / +25°），
+     * 遇方块自动截断；且完全落在 {@link #KILL_RANGE}（3.0 格）与 {@link #KILL_HALF_ANGLE_DEGREES}（±37.5°）
+     * 杀伤扇形内部，保证触发即处于必杀区内。
+     */
+    public static final double LASER_RANGE = 1.6D;
 
-    /** 触发矩形垂直于朝向方向上的半宽（格）。 */
-    public static final double TRIGGER_HALF_WIDTH = 0.5D;
+    /** 激光发射口离实体脚底的高度（格），对齐阔剑模型正面传感器位置（3.45 / 16）。 */
+    public static final double LASER_HEIGHT = 0.215D;
+
+    /** 激光发射口沿正面方向的微偏移（格），对齐阔剑模型正表面。 */
+    public static final double LASER_FORWARD_OFFSET = 0.085D;
+
+    /** 2 条激光的偏转角（度）：左、右对称 V 形，严格小于 37.5° 杀伤半角。 */
+    public static final double[] LASER_ANGLES_DEG = { -25.0D, 25.0D };
+
+    /** 2 个激光发射口在阔剑正面上的横向偏移（格），对齐模型左右光学传感口。 */
+    private static final double[] LASER_LATERAL_OFFSETS = { -0.055D, 0.055D };
+
+    /** 激光触发时对玩家包围盒的微量膨胀（格），与激光光束视觉半径对齐。 */
+    private static final double LASER_HIT_PADDING = 0.04D;
+
+    /** 每 tick 连续移动扫描的最大位移平方（2 格以内视为正常跑动/冲刺，超过视为传送不扫描）。 */
+    private static final double MAX_SWEEP_DISTANCE_SQR = 4.0D;
 
     /** 扇形杀伤的半径（格）。 */
     public static final double KILL_RANGE = 3.0D;
@@ -64,8 +87,8 @@ public class ClaymoreMineEntity extends Entity {
     /** 扇形杀伤的<b>半</b>张角（度）—— 总张角 75°。 */
     public static final double KILL_HALF_ANGLE_DEGREES = 37.5D;
 
-    /** 雷心核心杀伤半径（格）：站在雷正上方 / 正下方 / 正后方时用 3D 距离判定。 */
-    public static final double CORE_KILL_RADIUS = 0.3D;
+    /** 雷心核心杀伤半径（格）：贴近雷体正上方 / 正侧面时的保底半径（实际还会叠加玩家自身碰撞半径）。 */
+    public static final double CORE_KILL_RADIUS = 0.45D;
 
     /** 放好后最早可手动激活的时间（tick）：1 秒。 */
     public static final int ARM_DELAY_TICKS = 20;
@@ -74,20 +97,28 @@ public class ClaymoreMineEntity extends Entity {
     public static final int AUTO_ARM_TICKS = 60;
 
     /**
-     * 杀伤体在 Y 轴上的<b>上方</b>拉伸量（格）。
-     *
-     * <p>杀伤体的完整定义：<b>水平扇形沿 Y 轴拉伸成的三维实体</b>——
-     * 扇形上方 {@value #KILL_HEIGHT_ABOVE} 格、下方 {@value #KILL_HEIGHT_BELOW} 格（不对称）。</p>
+     * 杀伤体在 Y 轴上的<b>上方</b>拉伸量（格）：覆盖轻跳与楼梯/半砖落差，但不穿透楼层。
      */
-    public static final double KILL_HEIGHT_ABOVE = 1.0D;
+    public static final double KILL_HEIGHT_ABOVE = 1.6D;
 
     /**
-     * 杀伤体在 Y 轴上的<b>下方</b>拉伸量（格）——
-     * 与 {@link #KILL_HEIGHT_ABOVE} 组成不对称拉伸（上 1.0 / 下 0.2）。</p>
+     * 杀伤体在 Y 轴上的<b>下方</b>拉伸量（格）：覆盖放在半砖/台阶/家具上的情况。
      */
-    public static final double KILL_HEIGHT_BELOW = 0.2D;
+    public static final double KILL_HEIGHT_BELOW = 0.5D;
 
-    private static final double KILL_TAN_HALF_ANGLE = Math.tan(Math.toRadians(KILL_HALF_ANGLE_DEGREES));
+    private static final double KILL_SIN_HALF_ANGLE = Math.sin(Math.toRadians(KILL_HALF_ANGLE_DEGREES));
+    private static final double KILL_COS_HALF_ANGLE = Math.cos(Math.toRadians(KILL_HALF_ANGLE_DEGREES));
+
+    /**
+     * 单条真实激光射线的世界空间几何（客户端渲染与服务端触发共用同一份结果）。
+     *
+     * @param start     发射口起点
+     * @param end       激光终点（遇实心方块时自动截断在方块表面）
+     * @param hitBlock  是否命中实心方块（命中时客户端在落点绘制激光红点）
+     * @param hitNormal 命中方块表面的法线（未命中时为 {@code null}）
+     */
+    public record LaserBeam(Vec3 start, Vec3 end, boolean hitBlock, @Nullable Vec3 hitNormal) {
+    }
 
     /** 拆除所需时长（5 秒 = 100 tick）。 */
     public static final int DEFUSE_TICKS = 100;
@@ -236,6 +267,48 @@ public class ClaymoreMineEntity extends Entity {
     public Vec3 frontVector() {
         double radians = Math.toRadians(getYaw());
         return new Vec3(-Math.sin(radians), 0.0D, Math.cos(radians));
+    }
+
+    /**
+     * 计算当前 2 条真实激光束的世界坐标线段（遇方块自动截断）。
+     *
+     * <p>服务端触发判定、客户端真实激光渲染、以及透视线框全部调用本方法，
+     * 保证「肉眼看到的激光」与「踩到就爆的判定」像素级一致。</p>
+     */
+    public List<LaserBeam> computeLaserBeams(Level level) {
+        Vec3 front = frontVector();
+        // Minecraft 右手水平垂线：yaw=0 朝 +Z 时，右侧为 -X
+        double rightX = -front.z;
+        double rightZ = front.x;
+        double originY = this.getY() + LASER_HEIGHT;
+
+        List<LaserBeam> beams = new ArrayList<>(LASER_ANGLES_DEG.length);
+        for (int i = 0; i < LASER_ANGLES_DEG.length; i++) {
+            double lateral = LASER_LATERAL_OFFSETS[i];
+            Vec3 start = new Vec3(
+                    this.getX() + front.x * LASER_FORWARD_OFFSET + rightX * lateral,
+                    originY,
+                    this.getZ() + front.z * LASER_FORWARD_OFFSET + rightZ * lateral);
+
+            double rad = Math.toRadians(LASER_ANGLES_DEG[i]);
+            double cos = Math.cos(rad);
+            double sin = Math.sin(rad);
+            Vec3 dir = new Vec3(
+                    front.x * cos + rightX * sin,
+                    0.0D,
+                    front.z * cos + rightZ * sin);
+            Vec3 maxEnd = start.add(dir.scale(LASER_RANGE));
+
+            BlockHitResult hit = level.clip(new ClipContext(
+                    start, maxEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
+            if (hit.getType() == HitResult.Type.BLOCK) {
+                Vec3 normal = Vec3.atLowerCornerOf(hit.getDirection().getNormal());
+                beams.add(new LaserBeam(start, hit.getLocation(), true, normal));
+            } else {
+                beams.add(new LaserBeam(start, maxEnd, false, null));
+            }
+        }
+        return beams;
     }
 
     public @Nullable UUID getOwner() {
@@ -421,50 +494,91 @@ public class ClaymoreMineEntity extends Entity {
     }
 
     /**
-     * 引爆判定：把玩家脚下中心相对雷心的水平位移投影到正面方向 {@code f} 与其垂线 {@code r} 上，
-     * 落在 {@code 0 < 正面投影 ≤ 0.8}、{@code |横向投影| ≤ 0.5} 的这层板里即引爆。
-     *
-     * <p>站在雷心（正面投影为 0）不触发 —— 这样布设完就地空手布防不会立刻炸到自己。</p>
+     * 统一的有效目标判定（触发与爆炸共用同一口径，避免「能触发却被爆炸判定跳过」）。
+     */
+    private static boolean isValidTarget(@Nullable Player player) {
+        return player != null
+                && player.isAlive()
+                && !player.isSpectator()
+                && GameUtils.isPlayerAliveAndSurvival(player);
+    }
+
+    /**
+     * 激光触碰引爆判定：玩家身体包围盒（含本 tick 高速跑动的中点扫描，防疾跑穿模）
+     * 只要碰到 2 条真实激光中的任意一条，立即引爆，并将触发者传入 {@link #explode(ServerLevel, ServerPlayer)} 保底命中。
      */
     private void tickTrigger(ServerLevel level) {
-        Vec3 front = frontVector();
-        double centerX = this.getX();
-        double centerZ = this.getZ();
-        double mineMinY = this.getY();
-        double mineMaxY = this.getY() + 1.0D;
+        List<LaserBeam> beams = computeLaserBeams(level);
+        double broadphaseSqr = (LASER_RANGE + 2.5D) * (LASER_RANGE + 2.5D);
 
-        for (Player player : level.players()) {
-            if (player.isSpectator() || !GameUtils.isPlayerAliveAndSurvivalIgnoreShitSplit(player)) {
+        for (ServerPlayer player : level.players()) {
+            if (!isValidTarget(player)) {
                 continue;
             }
-            // 只判定身体与地雷同一层的人，避免楼上/地下的人隔着地板触雷
-            if (player.getBoundingBox().maxY <= mineMinY || player.getBoundingBox().minY >= mineMaxY) {
+            if (player.distanceToSqr(this) > broadphaseSqr) {
                 continue;
             }
-            double offsetX = player.getX() - centerX;
-            double offsetZ = player.getZ() - centerZ;
-            double depth = offsetX * front.x + offsetZ * front.z;
-            if (depth <= 0.0D || depth > TRIGGER_DEPTH) {
-                continue;
+            if (touchesAnyLaser(beams, player, true)) {
+                explode(level, player);
+                return;
             }
-            double lateral = Math.abs(offsetX * -front.z + offsetZ * front.x);
-            if (lateral > TRIGGER_HALF_WIDTH) {
-                continue;
-            }
-            explode(level);
-            return;
         }
+    }
+
+    /** 判断玩家身体包围盒是否与任意一条激光线段相交（可选叠加本 tick 位移插值防止高速穿过细激光）。 */
+    private static boolean touchesAnyLaser(List<LaserBeam> beams, Player player, boolean includeMotionSweep) {
+        AABB currentBox = player.getBoundingBox().inflate(LASER_HIT_PADDING);
+        if (boxIntersectsAnyBeam(beams, currentBox)) {
+            return true;
+        }
+        if (!includeMotionSweep) {
+            return false;
+        }
+        double dx = player.getX() - player.xo;
+        double dy = player.getY() - player.yo;
+        double dz = player.getZ() - player.zo;
+        double moveSqr = dx * dx + dy * dy + dz * dz;
+        // 位移大于 0.2 格且 <= 2 格（正常奔跑/冲刺，排除瞬移/回房传送）时补采 2 个插值点
+        if (moveSqr > 0.04D && moveSqr <= MAX_SWEEP_DISTANCE_SQR) {
+            if (boxIntersectsAnyBeam(beams, currentBox.move(-dx * 0.5D, -dy * 0.5D, -dz * 0.5D))) {
+                return true;
+            }
+            if (moveSqr > 0.36D && boxIntersectsAnyBeam(beams, currentBox.move(-dx * 0.25D, -dy * 0.25D, -dz * 0.25D))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean boxIntersectsAnyBeam(List<LaserBeam> beams, AABB box) {
+        for (LaserBeam beam : beams) {
+            if (box.contains(beam.start())
+                    || box.contains(beam.end())
+                    || box.clip(beam.start(), beam.end()).isPresent()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // === 引爆 ===
 
     /**
-     * 引爆：播放爆炸音效 + 用 {@link ParticleTypes#SOUL_FIRE_FLAME} 画出杀伤扇形，
-     * 然后按扇形（{@link #KILL_RANGE} 格 / 总张角 70°）击杀范围内的玩家，最后 {@link #discard()}。
+     * 引爆（远程引爆或外部调用入口，无特定触雷者）。
      */
     public void explode(ServerLevel level) {
+        explode(level, null);
+    }
+
+    /**
+     * 引爆：播放爆炸音效 + 绘制杀伤扇形与定向爆破特效，
+     * 按「玩家包围盒 × 扇形/核心体积 + 触雷者保底」结算击杀，彻底避免踩雷炸空。
+     */
+    public void explode(ServerLevel level, @Nullable ServerPlayer triggeredBy) {
         broadcastExploded(level);
         Vec3 center = this.position();
+        Vec3 front = frontVector();
+        List<LaserBeam> beams = computeLaserBeams(level);
 
         // 先下线自己（避免同一 tick 重复引爆），再刷新布设者的 HUD 计数
         this.discard();
@@ -473,14 +587,12 @@ public class ClaymoreMineEntity extends Entity {
         level.playSound(null, this.getX(), this.getY(), this.getZ(),
                 SoundEvents.GENERIC_EXPLODE.value(), net.minecraft.sounds.SoundSource.BLOCKS, 2.0F, 1.0F);
 
-        Vec3 front = frontVector();
-        // 把真实杀伤区画出来：外弧 + 两条直边
+        // 把真实杀伤区画出来：外弧 + 两条直边 + 扇形内定向爆破粒子
         drawKillFan(level, center.add(0.0D, 0.15D, 0.0D), front, KILL_RANGE, KILL_HALF_ANGLE_DEGREES);
+        spawnBlastEffects(level, center.add(0.0D, 0.25D, 0.0D), front);
 
         // 击杀者记为布设该地雷的玩家
         Player killer = owner != null ? level.getPlayerByUUID(owner) : null;
-        // 本次爆炸击杀人数：远程引爆「没炸到人」时才返还金币
-        int kills = 0;
         // 命中爆炸体积的玩家数（含带盾没死的）—— 空炸返还用它判断
         int hits = 0;
         // 正面在水平面上的垂线（右手侧）
@@ -488,55 +600,93 @@ public class ClaymoreMineEntity extends Entity {
         double rightZ = front.x;
 
         for (ServerPlayer player : level.players()) {
-            if (!player.isAlive() || !GameUtils.isPlayerAliveAndSurvival(player)) {
+            if (!isValidTarget(player)) {
                 continue;
             }
-            double offsetX = player.getX() - center.x;
-            double offsetZ = player.getZ() - center.z;
-            double depth = offsetX * front.x + offsetZ * front.z;
-            double lateral = Math.abs(offsetX * rightX + offsetZ * rightZ);
-
-            // 扇形沿 Y 轴拉伸：扇形平面上方 KILL_HEIGHT_ABOVE（1.0 格）、下方 KILL_HEIGHT_BELOW（0.2 格）。
-            //
-            // 关键：这里判的是<b>玩家身体包围盒</b>与拉伸体的相交，而不是脚底点。
-            // 以前用 player.getY()（脚底）单点判定 → 雷放在高一格的方块上时，
-            // 玩家脚底在雷心下方 1.0 格（超出 -0.2 的下界）会被判成"不在范围"，
-            // 但他的身体（1.8 格高）明明穿过了拉伸体 → 表现就是"渲染穿过我了却没死"。
-            double volumeBottom = center.y - KILL_HEIGHT_BELOW;
-            double volumeTop = center.y + KILL_HEIGHT_ABOVE;
-            double feetY = player.getY();
-            double headY = feetY + player.getBbHeight();
-            if (feetY > volumeTop || headY < volumeBottom) {
-                continue;
-            }
-
-            // ① 正前方扇形：0 < 深度 <= KILL_RANGE 且横向不超出该深度的张角
-            boolean inFan = depth > 0.0D && depth <= KILL_RANGE
-                    && lateral <= depth * KILL_TAN_HALF_ANGLE;
-            // ② 雷心核心圆柱：水平距离 <= CORE_KILL_RADIUS（Y 已在上面限定），
-            //    这样正上方 / 正下方 / 侧面贴身都算，不再依赖 3D 球心距离
-            boolean inCore = (offsetX * offsetX + offsetZ * offsetZ)
-                    <= CORE_KILL_RADIUS * CORE_KILL_RADIUS;
-            // ③ 触发区本身：只要踩进触发矩形，就一定被炸。
-            //    必须加上这一条 —— 触发区是「深度 0~1.4 × 横向 ±0.5」的矩形，
-            //    而扇形在靠近雷心处非常窄（depth×0.767），侧面贴近会落在
-            //    「触发区内、扇形外」，表现就是「触发了却没死」。
-            boolean inTriggerBox = depth > 0.0D && depth <= TRIGGER_DEPTH
-                    && lateral <= TRIGGER_HALF_WIDTH;
-
-            if (!inFan && !inCore && !inTriggerBox) {
+            boolean isTriggerPlayer = triggeredBy != null && player.getUUID().equals(triggeredBy.getUUID());
+            if (!isTriggerPlayer && !isInsideBlastVolume(player, center, front, rightX, rightZ, beams)) {
                 continue;
             }
             // 先记「命中」：哪怕对方带护盾没死，也算炸到人（不算空炸）
             hits++;
             GameUtils.killPlayer(player, true, killer, CheeseRolePack.id("claymore_mine_explosion"));
-            kills++;
         }
 
-        // 远程引爆且一个人都没炸到 → 返还售价的 80%（踩雷触发不返还）
         // 空炸（命中 0 人）→ 返还售价的 90%（无论是否远程引爆）
         com.cheese.rolepack.util.MineRefund.refundIfEmptyBlast(
                 level, owner, com.cheese.rolepack.content.item.ClaymoreMineItem.PRICE, hits);
+    }
+
+    /**
+     * 判断玩家身体包围盒是否落入阔剑爆炸杀伤体：
+     * <ol>
+     *   <li>竖直方向：玩家身体 [minY, maxY] 与 [center.y - 0.5, center.y + 1.6] 有重叠；</li>
+     *   <li>水平方向满足任一：
+     *     <ul>
+     *       <li>贴雷核心圆：水平中心距 ≤ {@value #CORE_KILL_RADIUS} + 玩家碰撞半径；</li>
+     *       <li>前方扇形（按玩家碰撞半径外扩，不再因只算脚底中心单点而漏炸边缘）；</li>
+     *       <li>玩家身体正触碰任一条激光束（远程引爆贴激光者也必中）。</li>
+     *     </ul>
+     *   </li>
+     * </ol>
+     */
+    private static boolean isInsideBlastVolume(Player player, Vec3 center, Vec3 front,
+            double rightX, double rightZ, List<LaserBeam> beams) {
+        AABB box = player.getBoundingBox();
+        double volumeBottom = center.y - KILL_HEIGHT_BELOW;
+        double volumeTop = center.y + KILL_HEIGHT_ABOVE;
+        if (box.minY > volumeTop || box.maxY < volumeBottom) {
+            return false;
+        }
+
+        double playerRadius = Math.max(0.3D, player.getBbWidth() * 0.5D);
+        double offsetX = player.getX() - center.x;
+        double offsetZ = player.getZ() - center.z;
+        double horizDistSqr = offsetX * offsetX + offsetZ * offsetZ;
+
+        // ① 雷心核心圆柱（叠加玩家自身半径）
+        double coreLimit = CORE_KILL_RADIUS + playerRadius;
+        if (horizDistSqr <= coreLimit * coreLimit) {
+            return true;
+        }
+
+        // ② 前方 75° 扇形（按玩家碰撞半径精确计算点到扇形边界的欧氏距离）
+        double depth = offsetX * front.x + offsetZ * front.z;
+        double lateral = Math.abs(offsetX * rightX + offsetZ * rightZ);
+        double maxReach = KILL_RANGE + playerRadius;
+        if (depth >= -playerRadius && horizDistSqr <= maxReach * maxReach) {
+            double outsideEdgeDist = lateral * KILL_COS_HALF_ANGLE - Math.max(0.0D, depth) * KILL_SIN_HALF_ANGLE;
+            if (outsideEdgeDist <= playerRadius) {
+                return true;
+            }
+        }
+
+        // ③ 身体正触碰任意激光束
+        return touchesAnyLaser(beams, player, false);
+    }
+
+    /** 扇形内部补充定向爆炸火光与烟雾，让爆破方向感更清晰。 */
+    private static void spawnBlastEffects(ServerLevel level, Vec3 origin, Vec3 front) {
+        Vec3 aim = new Vec3(front.x, 0.0D, front.z);
+        if (aim.lengthSqr() < 1.0E-6D) {
+            return;
+        }
+        aim = aim.normalize();
+        Vec3 right = new Vec3(-aim.z, 0.0D, aim.x);
+
+        Vec3 coreBlast = origin.add(aim.scale(1.1D));
+        level.sendParticles(ParticleTypes.EXPLOSION, coreBlast.x, coreBlast.y + 0.2D, coreBlast.z,
+                4, 0.65D, 0.25D, 0.65D, 0.0D);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE, coreBlast.x, coreBlast.y + 0.15D, coreBlast.z,
+                14, 0.75D, 0.25D, 0.75D, 0.04D);
+
+        for (double angle = -28.0D; angle <= 28.0D; angle += 14.0D) {
+            double rad = Math.toRadians(angle);
+            Vec3 dir = aim.scale(Math.cos(rad)).add(right.scale(Math.sin(rad)));
+            Vec3 spark = origin.add(dir.scale(0.35D));
+            level.sendParticles(ParticleTypes.FLAME, spark.x, spark.y, spark.z,
+                    0, dir.x * 0.35D, 0.05D, dir.z * 0.35D, 1.0D);
+        }
     }
 
     /**

@@ -23,7 +23,7 @@
   "message.cheeserolepack.rpg7.empty": "No rocket loaded",
   "death_reason.cheeserolepack.rpg_explosion": "[RPG-7]",
   "item.cheeserolepack.claymore_mine": "Claymore Mine",
-  "item.cheeserolepack.claymore_mine.tooltip": "Hold right-click for 0.5s to plant at your feet (consumed on placement)\nAfter 1s, right-click to arm instantly; auto-arms 3s after placement\nOnce armed, anyone entering the 1-block front zone detonates it (3-block / 75-degree fan + a 0.3-block core radius, with vertical tolerance from 0.2 block below to 1 block above)\nRight-click with pliers for 5s to defuse, refunding 50 coins",
+  "item.cheeserolepack.claymore_mine.tooltip": "Hold right-click for 0.5s to plant at your feet (consumed on placement)\nAfter 1s, right-click to arm instantly; auto-arms 3s after placement\nOnce armed, projects 2 red laser beams (1.6 blocks, stopped by walls); touching any beam detonates a 3-block / 75-degree blast fan\nRight-click with pliers for 5s to defuse, refunding 50 coins",
   "block.cheeserolepack.claymore_mine": "Claymore Mine",
   "death_reason.cheeserolepack.claymore_mine_explosion": "[Claymore Mine]",
   "message.cheeserolepack.claymore_mine.already_one": "You already have 2 claymore mines deployed",
@@ -111,5 +111,7 @@
   "commands.cheeserolepack.mission.need_player": "This command must be run by a player, or specify a player",
   "item.cheeserolepack.fries.tooltip": "Restores 10 SAN when finished",
   "star.story.role.otaku": "He was once the most leisurely regular in the Hapi Train's first-class carriage, living by one creed: never sit if you can lie down, never move if you can eat and drink.\n\nWhen the disaster came, his enormous bulk became a burden; his heavy steps always left him half a beat behind everyone else. Yet if he can grit his teeth through a few rounds of hard physical training, he can shed the excess weight and find his light steps again.\n\nEven in the perilous carriages he still pursues fine food with devotion, running a mobile snack stall of Cola, Sprite, Fanta, Fried Chicken, Burger and Fries - and he is even happy to share these strangely effective drinks and fried treats with his companions.\n\nOnce he has eaten his fill and is thoroughly satisfied, he unleashes the potential in his body - curling his heavy frame into a ball and becoming an unstoppable \"Meatball-Onion-Chicken\", rolling across the carriage floor at high speed, ricocheting between the walls with astonishing momentum and blasting every threat in his path away.",
-  "item.cheeserolepack.fanta.tooltip": "Grants 5s of Slow Falling when finished"
+  "item.cheeserolepack.fanta.tooltip": "Grants 5s of Slow Falling when finished",
+  "overlay.cheeserolepack.claymore_mine": "Claymore",
+  "overlay.cheeserolepack.anti_personnel_mine": "Landmine"
 }

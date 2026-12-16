@@ -10,7 +10,8 @@
     "client.RatatouillePsychoDroneMixin",
     "client.OtakuRollAnimationMixin",
     "client.OtakuRollPoseMixin",
-    "client.OtakuForceSneakMixin"
+    "client.OtakuForceSneakMixin",
+    "client.Rpg7CrosshairMixin"
   ],
   "mixins": [
     "GameUtilsReviveMixin",
