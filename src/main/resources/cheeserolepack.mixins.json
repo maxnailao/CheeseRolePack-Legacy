@@ -11,7 +11,8 @@
     "client.OtakuRollAnimationMixin",
     "client.OtakuRollPoseMixin",
     "client.OtakuForceSneakMixin",
-    "client.Rpg7CrosshairMixin"
+    "client.Rpg7CrosshairMixin",
+    "client.Rpg7PoseMixin"
   ],
   "mixins": [
     "GameUtilsReviveMixin",

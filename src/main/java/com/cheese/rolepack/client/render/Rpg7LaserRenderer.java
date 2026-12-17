@@ -199,18 +199,18 @@ public final class Rpg7LaserRenderer {
                             Vec3 p0 = beamStart.subtract(camPos);
                             Vec3 p1 = beamEnd.subtract(camPos);
 
-                            // 外层极淡空气散射红晕
+                            // 外层细淡空气散射红晕
                             addBeamRibbon(builder, worldMatrix, p0, p1,
-                                    0.022F,
+                                    0.012F,
                                     1.0F, 0.08F, 0.08F,
-                                    0.12F * beamVisibility * pulse,
+                                    0.14F * beamVisibility * pulse,
                                     0.05F * beamVisibility * pulse);
                             // 内层细锐红外线芯
                             addBeamRibbon(builder, worldMatrix, p0, p1,
-                                    0.0055F,
-                                    1.0F, 0.25F, 0.25F,
-                                    0.30F * beamVisibility * pulse,
-                                    0.14F * beamVisibility * pulse);
+                                    0.004F,
+                                    1.0F, 0.28F, 0.28F,
+                                    0.34F * beamVisibility * pulse,
+                                    0.15F * beamVisibility * pulse);
 
                             poseStack.popPose();
                             hasGeometry = true;
@@ -320,13 +320,32 @@ public final class Rpg7LaserRenderer {
         Vec3 dir = shooter.getViewVector(partialTick).normalize();
         Vec3 end = eye.add(dir.scale(MAX_LASER_RANGE));
 
-        // 估算第三人称 / 他人视角下的 RPG-7 炮口位置
-        Vec3 up = new Vec3(0.0D, 1.0D, 0.0D);
-        Vec3 right = dir.cross(up);
+        // 按新版 RPG-7 模型 + Rpg7PoseMixin 双手准直握持（主手零偏角严格对齐视线 dir）
+        // 精确计算左上方 10:30 导轨位战术激光器红光发射镜片（模型坐标 x=5.175, y=9.12, z=-1.24）的世界位置：
+        //   1) 肩关节锚点随身体朝向 yBodyRot 水平偏移，竖直位置随站立/潜行与实体缩放计算；
+        //   2) 手臂从肩关节沿视线方向 dir 笔直伸出，叠加手部偏移与 thirdperson (scale=0.84, trans=[0,2.2,2.2])：
+        //      - 前向 dir：+0.586 (手) + 0.326 (模型+镜片) = +0.912
+        //      - 侧向 right：+handSign*0.059 (ItemInHandLayer 右手外偏 +1/16) - 0.139 (激光器在模型 -X 侧)
+        //      - 垂直 localUp：+0.117 (手) + 0.193 (显示抬升+镜片) = +0.310
+        Vec3 worldUp = new Vec3(0.0D, 1.0D, 0.0D);
+        Vec3 right = dir.cross(worldUp);
         right = right.lengthSqr() > 1.0E-6D ? right.normalize() : new Vec3(1.0D, 0.0D, 0.0D);
+        Vec3 localUp = right.cross(dir).normalize();
         boolean rightHanded = shooter.getMainArm() == HumanoidArm.RIGHT;
         double handSign = (holdingMain == rightHanded) ? 1.0D : -1.0D;
-        Vec3 muzzlePos = eye.add(dir.scale(0.68D)).add(right.scale(handSign * 0.18D)).add(0.0D, -0.14D, 0.0D);
+        double entityScale = shooter.getScale();
+
+        // 身体右侧单位向量（使用插值后的 yBodyRot，转头不转身时肩关节依然精准贴合模型！）
+        float bodyYawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, shooter.yBodyRotO, shooter.yBodyRot));
+        Vec3 bodyRight = new Vec3(-Math.cos(bodyYawRad), 0.0D, -Math.sin(bodyYawRad));
+        double shoulderDrop = (shooter.isCrouching() ? 0.27D : 0.33D) * entityScale;
+        Vec3 shoulderPos = new Vec3(eye.x, eye.y - shoulderDrop, eye.z)
+                .add(bodyRight.scale(handSign * 0.293D * entityScale));
+
+        Vec3 muzzlePos = shoulderPos
+                .add(dir.scale(0.912D * entityScale))
+                .add(right.scale((handSign * 0.059D - 0.139D) * entityScale))
+                .add(localUp.scale(0.310D * entityScale));
 
         // 1. 方块射线检测（跳过透明屏障/灯光方块，避免激光半空被隐形方块挡住）
         Vec3 clipStart = eye;

@@ -38,16 +38,15 @@ public class Rpg7RocketRenderer extends EntityRenderer<Rpg7RocketEntity> {
         float yaw = Mth.lerp(partialTick, entity.yRotO, entity.getYRot());
         float pitch = Mth.lerp(partialTick, entity.xRotO, entity.getXRot());
 
-        // 缩放（火箭模型本身约 0.55 格长，放大到更醒目）
-        poseStack.scale(1.5f, 1.5f, 1.5f);
+        // 缩放（新版 PG-7V 火箭弹模型长约 1.0 格，略微放大至 1.15 倍在飞行中更醒目）
+        poseStack.scale(1.15f, 1.15f, 1.15f);
         // 朝向：弹头（碰炸引信）在模型 -Z 方向。先绕 Y 转 -90° 把 -Z 转到 +X，
         // 再按箭矢渲染器的方式（yaw-90 / Z 轴 pitch）对齐飞行方向，使弹头朝前。
         poseStack.mulPose(Axis.YP.rotationDegrees(yaw - 90.0F));
         poseStack.mulPose(Axis.ZP.rotationDegrees(pitch));
         poseStack.mulPose(Axis.YP.rotationDegrees(-90.0F));
-        // 居中：renderStatic 内部会再 translate(-0.5,-0.5,-0.5)，这里按模型中心 (8.5,3.1,-0.4)/16
-        // 补偿，即 (0.5 - cx, 0.5 - cy, 0.5 - cz)，使火箭中心正好落在实体位置上。
-        poseStack.translate(-0.03125f, 0.30625f, 0.525f);
+        // 新版 rpg7_ammo.json 已严格居中于 (8, 8, 8)/16 = (0.5, 0.5, 0.5)，
+        // renderStatic 内部会做 translate(-0.5, -0.5, -0.5)，直接精确落在实体中心。
 
         this.itemRenderer.renderStatic(ammoStack, ItemDisplayContext.FIXED, packedLight,
                 OverlayTexture.NO_OVERLAY, poseStack, bufferSource, entity.level(), entity.getId());
